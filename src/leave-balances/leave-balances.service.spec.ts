@@ -50,6 +50,56 @@ async function buildService(conn: ReturnType<typeof makeConn>) {
 describe('LeaveBalancesService', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  // ── create (single add) ────────────────────────────────────────────────────
+
+  describe('create()', () => {
+    const mockCreateUser = { email: 'hr@mc.org' } as any;
+
+    it('creates a balance and a matching credit transaction', async () => {
+      const conn = makeConn();
+      conn.query
+        .mockResolvedValueOnce([[]])                              // no existing row
+        .mockResolvedValueOnce([{ insertId: 42 }])               // INSERT leave_balances
+        .mockResolvedValueOnce([{}])                              // INSERT transaction
+        .mockResolvedValueOnce([[{ id: 42, staff_id: 1001 }]]);  // re-fetch
+
+      const service = await buildService(conn);
+      const result = await service.create(
+        { staffId: 1001, leaveTypeId: 'lt1', totalHours: 40 },
+        mockCreateUser,
+      );
+
+      expect(result).toEqual({ id: 42, staff_id: 1001 });
+      expect(conn.commit).toHaveBeenCalled();
+    });
+
+    it('throws ConflictException when a balance already exists for the year', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([[{ id: 7 }]]); // existing row found
+
+      const service = await buildService(conn);
+      await expect(
+        service.create({ staffId: 1001, leaveTypeId: 'lt1', totalHours: 40 }, mockCreateUser),
+      ).rejects.toThrow(ConflictException);
+
+      expect(conn.rollback).toHaveBeenCalled();
+    });
+
+    it('rolls back on unexpected DB error', async () => {
+      const conn = makeConn();
+      conn.query
+        .mockResolvedValueOnce([[]])
+        .mockRejectedValueOnce(new Error('DB failure'));
+
+      const service = await buildService(conn);
+      await expect(
+        service.create({ staffId: 1001, leaveTypeId: 'lt1', totalHours: 40 }, mockCreateUser),
+      ).rejects.toThrow(InternalServerErrorException);
+
+      expect(conn.rollback).toHaveBeenCalled();
+    });
+  });
+
   // ── bulkUpload ───────────────────────────────────────────────────────────────
 
   describe('bulkUpload()', () => {

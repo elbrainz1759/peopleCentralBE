@@ -13,6 +13,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { LeaveBalancesService } from './leave-balances.service';
+import { CreateLeaveBalanceDto } from './dto/create-leave-balance.dto';
 import { BulkUploadLeaveBalanceDto } from './dto/bulk-upload-leave-balance.dto';
 import { AccrueLeaveBalanceDto } from './dto/accrue-leave-balance.dto';
 import { RolloverLeaveBalanceDto } from './dto/rollover-leave-balance.dto';
@@ -24,6 +25,16 @@ import type { Request } from 'express';
 @Controller('leave-balances')
 export class LeaveBalancesController {
   constructor(private readonly leaveBalancesService: LeaveBalancesService) {}
+
+  // POST /leave-balances
+  // Seeds a single staff member's balance for the current year.
+  @Roles('HR', 'HR Lead', 'Superadmin')
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  create(@Body() dto: CreateLeaveBalanceDto, @Req() req: Request) {
+    const user = req.user as RequestUser;
+    return this.leaveBalancesService.create(dto, user);
+  }
 
   // POST /leave-balances/bulk-upload
   @Roles('HR', 'HR Lead', 'Superadmin')

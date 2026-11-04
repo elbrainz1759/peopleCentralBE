@@ -5,6 +5,7 @@ describe('LeaveBalancesController', () => {
   let controller: LeaveBalancesController;
 
   const mockService: any = {
+    create:                  jest.fn(),
     bulkUpload:              jest.fn(),
     monthlyAccrue:           jest.fn(),
     rolloverYear:            jest.fn(),
@@ -32,6 +33,16 @@ describe('LeaveBalancesController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  // ── create ───────────────────────────────────────────────────────────────────
+
+  it('create proxies to service with user from request', async () => {
+    mockService.create.mockResolvedValue({ id: 42, staff_id: 1001 });
+    const dto = { staffId: 1001, leaveTypeId: 'lt1', totalHours: 40 };
+    const result = await controller.create(dto as any, mockReq as any);
+    expect(mockService.create).toHaveBeenCalledWith(dto, mockUser);
+    expect(result).toEqual({ id: 42, staff_id: 1001 });
   });
 
   // ── bulkUpload ───────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import * as mysql from 'mysql2/promise';
 import { BulkUploadLeaveBalanceDto } from './dto/bulk-upload-leave-balance.dto';
+import { CreateLeaveBalanceDto } from './dto/create-leave-balance.dto';
 import { randomBytes } from 'crypto';
 import { RequestUser } from 'src/common/interfaces/request-user.interface';
 
@@ -183,6 +184,84 @@ export class LeaveBalancesService {
     } catch (err) {
       await conn.rollback();
       if (err instanceof BadRequestException) throw err;
+      throw new InternalServerErrorException(err);
+    } finally {
+      conn.release();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /leave-balances
+  // Seeds a single staff member's balance for the current year — the
+  // one-off counterpart to bulk-upload. Unlike bulk-upload (which silently
+  // skips a duplicate so re-running a spreadsheet import stays idempotent),
+  // a single explicit add should tell the caller a balance already exists
+  // rather than quietly no-op — they came here to add one, not re-run a batch.
+  // ---------------------------------------------------------------------------
+  async create(
+    dto: CreateLeaveBalanceDto,
+    user: RequestUser,
+  ): Promise<LeaveBalance> {
+    const conn = await this.pool.getConnection();
+    const currentYear = new Date().getFullYear();
+
+    try {
+      await conn.beginTransaction();
+
+      const [existing] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT id FROM leave_balances
+         WHERE staff_id = ? AND leave_type_id = ? AND year = ?`,
+        [dto.staffId, dto.leaveTypeId, currentYear],
+      );
+      if (existing.length > 0) {
+        throw new ConflictException(
+          `A balance for this staff member and leave type already exists ` +
+            `for ${currentYear}. Use the edit action to adjust it instead.`,
+        );
+      }
+
+      const unique_id = randomBytes(16).toString('hex');
+      const created_by = user.email || 'System';
+
+      const [result] = await conn.query<mysql.ResultSetHeader>(
+        `INSERT INTO leave_balances
+           (unique_id, staff_id, leave_type_id, year, total_hours, used_hours, remaining_hours, created_by)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        [
+          unique_id,
+          dto.staffId,
+          dto.leaveTypeId,
+          currentYear,
+          dto.totalHours,
+          dto.totalHours,
+          created_by,
+        ],
+      );
+
+      await conn.query(
+        `INSERT INTO leave_balance_transactions
+           (unique_id, balance_id, staff_id, leave_type_id, leave_id, type, hours, note, created_by)
+         VALUES (?, ?, ?, ?, NULL, 'credit', ?, 'HR manual add', ?)`,
+        [
+          randomBytes(16).toString('hex'),
+          result.insertId,
+          dto.staffId,
+          dto.leaveTypeId,
+          dto.totalHours,
+          created_by,
+        ],
+      );
+
+      await conn.commit();
+
+      const [[created]] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT * FROM leave_balances WHERE id = ?`,
+        [result.insertId],
+      );
+      return created as LeaveBalance;
+    } catch (err) {
+      await conn.rollback();
+      if (err instanceof ConflictException) throw err;
       throw new InternalServerErrorException(err);
     } finally {
       conn.release();
