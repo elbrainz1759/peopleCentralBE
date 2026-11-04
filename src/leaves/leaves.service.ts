@@ -710,12 +710,20 @@ export class LeavesService {
            e.designation                            AS employee_designation,
            e.supervisor                             AS supervisor_id,
            CONCAT(s.first_name, ' ', s.last_name)  AS supervisor_name,
+           CONCAT(rv.first_name, ' ', rv.last_name) AS reviewed_by_name,
+           rv.designation                           AS reviewed_by_designation,
+           CONCAT(ap.first_name, ' ', ap.last_name) AS approved_by_name,
+           ap.designation                           AS approved_by_designation,
+           CONCAT(rj.first_name, ' ', rj.last_name) AS rejected_by_name,
            o.name                                   AS location_name,
            p.name                                   AS program_name,
            d.name                                   AS department_name
          FROM leaves l
          LEFT JOIN employee e     ON e.staff_id  = l.staff_id
          LEFT JOIN employee s     ON s.unique_id = e.supervisor
+         LEFT JOIN employee rv    ON rv.email    = l.reviewed_by
+         LEFT JOIN employee ap    ON ap.email    = l.approved_by
+         LEFT JOIN employee rj    ON rj.email    = l.rejected_by
          LEFT JOIN locations o    ON o.unique_id = e.location
          LEFT JOIN programs p     ON p.unique_id = e.program
          LEFT JOIN departments d  ON d.unique_id = e.department
