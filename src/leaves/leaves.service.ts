@@ -295,16 +295,19 @@ export class LeavesService {
   }
 
   // ---------------------------------------------------------------------------
-  // PRIVATE — validate balance for ONE leave type
+  // PRIVATE — compute how many hours of a leave type a staff member actually
+  // has available right now. Shared by validateBalanceForType() (which
+  // enforces it) and getBalanceSummaryForStaff() (which just displays it) —
+  // kept in one place so the number shown to the employee always matches the
+  // number the submit button will be checked against.
   // ---------------------------------------------------------------------------
-  private async validateBalanceForType(
+  private async computeAvailableHours(
     conn: mysql.PoolConnection,
     staffId: string,
     leaveTypeId: string,
-    requiredHours: number,
     currentYear: number,
     currentMonth: number,
-  ): Promise<void> {
+  ): Promise<{ availableHours: number; totalHours: number }> {
     const [staffRows] = await conn.query<mysql.RowDataPacket[]>(
       `SELECT country FROM employee WHERE staff_id = ?`,
       [staffId],
@@ -341,6 +344,7 @@ export class LeavesService {
     const usedHours = Number(usedRows[0].used_hours);
 
     let availableHours: number;
+    let totalHours: number;
 
     if (isAccrual) {
       const [balanceRows] = await conn.query<mysql.RowDataPacket[]>(
@@ -364,10 +368,34 @@ export class LeavesService {
 
       const carryover = Number(balanceRows[0].remaining_hours);
       const accruedHours = currentMonth * Number(config.monthly_accrual_hours);
-      availableHours = carryover + accruedHours - usedHours;
+      totalHours = carryover + accruedHours;
+      availableHours = totalHours - usedHours;
     } else {
-      availableHours = Number(config.annual_hours) - usedHours;
+      totalHours = Number(config.annual_hours);
+      availableHours = totalHours - usedHours;
     }
+
+    return { availableHours, totalHours };
+  }
+
+  // ---------------------------------------------------------------------------
+  // PRIVATE — validate balance for ONE leave type
+  // ---------------------------------------------------------------------------
+  private async validateBalanceForType(
+    conn: mysql.PoolConnection,
+    staffId: string,
+    leaveTypeId: string,
+    requiredHours: number,
+    currentYear: number,
+    currentMonth: number,
+  ): Promise<void> {
+    const { availableHours } = await this.computeAvailableHours(
+      conn,
+      staffId,
+      leaveTypeId,
+      currentYear,
+      currentMonth,
+    );
 
     if (availableHours < requiredHours) {
       const [[ltRow]] = await conn.query<mysql.RowDataPacket[]>(
@@ -379,6 +407,68 @@ export class LeavesService {
         `Insufficient balance for "${ltName}". ` +
           `Required: ${requiredHours} hrs, Available: ${availableHours.toFixed(2)} hrs`,
       );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /leaves/balance-summary/:staffId — the live available-hours figure
+  // for every leave type configured in this employee's country, i.e. exactly
+  // what validateBalanceForType() will check at submit time. Distinct from
+  // GET /leave-balances/staff/:staffId, which returns the raw seeded ledger
+  // row (accrual types only) — that number doesn't account for hours already
+  // tied up in this year's Pending/Reviewed requests, so it can look
+  // available when a submission would actually be rejected.
+  // ---------------------------------------------------------------------------
+  async getBalanceSummaryForStaff(
+    staffId: number,
+  ): Promise<{ leaveTypeId: string; leaveTypeName: string; availableHours: number; totalHours: number }[]> {
+    const conn = await this.pool.getConnection();
+    try {
+      const [staffRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT country FROM employee WHERE staff_id = ?`,
+        [staffId],
+      );
+      if (!staffRows.length) {
+        throw new BadRequestException('Staff record not found');
+      }
+      const country = staffRows[0].country as string;
+
+      const [configRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT lcc.leave_type_id, lt.name AS leave_type_name
+         FROM   leave_type_country_config lcc
+         JOIN   leave_types lt ON lt.unique_id = lcc.leave_type_id
+         WHERE  lcc.country = ? AND lcc.status = 'Active'`,
+        [country],
+      );
+
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth() + 1;
+
+      const summary: { leaveTypeId: string; leaveTypeName: string; availableHours: number; totalHours: number }[] = [];
+      for (const row of configRows) {
+        try {
+          const { availableHours, totalHours } = await this.computeAvailableHours(
+            conn,
+            String(staffId),
+            row.leave_type_id as string,
+            currentYear,
+            currentMonth,
+          );
+          summary.push({
+            leaveTypeId: row.leave_type_id as string,
+            leaveTypeName: row.leave_type_name as string,
+            availableHours,
+            totalHours,
+          });
+        } catch {
+          // No balance seeded yet for this accrual type — skip it rather
+          // than failing the whole summary over one leave type.
+        }
+      }
+      return summary;
+    } finally {
+      conn.release();
     }
   }
 

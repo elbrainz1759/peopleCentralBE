@@ -1357,5 +1357,65 @@ it('throws BadRequestException when balance is insufficient', async () => {
   await expect(service.create(baseDto, mockUser)).rejects.toThrow(BadRequestException);
   expect(conn.beginTransaction).not.toHaveBeenCalled();
 });
-  
+
+  // ── getBalanceSummaryForStaff ─────────────────────────────────────────────
+
+  describe('getBalanceSummaryForStaff', () => {
+    it('returns the live available hours for every configured leave type, accounting for this-year usage', async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        [[{ country: 'Nigeria' }]], // staff country
+        [[
+          { leave_type_id: 'lt-uid-001', leave_type_name: 'Annual Leave' },
+          { leave_type_id: 'lt-uid-002', leave_type_name: 'Education' },
+        ]], // configured leave types for country
+        [[{ country: 'Nigeria' }]],                               // lt-uid-001: country
+        [[{ annual_hours: 160, monthly_accrual_hours: 13.33 }]],  // lt-uid-001: config (accrual)
+        [[{ used_hours: 0 }]],                                    // lt-uid-001: usedHours
+        [[{ remaining_hours: 100 }]],                             // lt-uid-001: balance
+        [[{ country: 'Nigeria' }]],                               // lt-uid-002: country
+        [[{ annual_hours: 58, monthly_accrual_hours: null }]],    // lt-uid-002: config (fixed-annual)
+        [[{ used_hours: 40 }]],                                   // lt-uid-002: usedHours (a Pending request already holding 40h)
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.getBalanceSummaryForStaff(10);
+
+      // Accrual availability depends on the current month, so derive the
+      // expected figure the same way the service does rather than hardcode
+      // a month-specific number.
+      const currentMonth = new Date().getMonth() + 1;
+      const annualLeaveTotal = 100 + currentMonth * 13.33;
+      expect(result).toEqual([
+        { leaveTypeId: 'lt-uid-001', leaveTypeName: 'Annual Leave', availableHours: annualLeaveTotal, totalHours: annualLeaveTotal },
+        { leaveTypeId: 'lt-uid-002', leaveTypeName: 'Education', availableHours: 18, totalHours: 58 },
+      ]);
+    });
+
+    it('skips a leave type instead of failing the whole summary when it has no seeded balance', async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        [[{ country: 'Nigeria' }]],
+        [[{ leave_type_id: 'lt-uid-001', leave_type_name: 'Annual Leave' }]],
+        [[{ country: 'Nigeria' }]],
+        [[{ annual_hours: 160, monthly_accrual_hours: 13.33 }]],
+        [[{ used_hours: 0 }]],
+        [[]],                                   // no balance row seeded
+        [[[{ name: 'Annual Leave' }]]],         // name lookup for the "no balance seeded" error message (double-destructured)
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.getBalanceSummaryForStaff(10);
+
+      expect(result).toEqual([]);
+    });
+
+    it('throws BadRequestException when the staff record is not found', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([[]]);
+
+      const service = await buildService(conn);
+      await expect(service.getBalanceSummaryForStaff(999)).rejects.toThrow(BadRequestException);
+    });
+  });
 });

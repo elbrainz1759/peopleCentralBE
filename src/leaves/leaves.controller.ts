@@ -70,6 +70,17 @@ export class LeavesController {
   }
 
   // ---------------------------------------------------------------------------
+  // GET /leaves/balance-summary/:staffId — live available hours per leave
+  // type, i.e. what a submission will actually be checked against (see
+  // getBalanceSummaryForStaff() for why this differs from the raw ledger
+  // returned by GET /leave-balances/staff/:staffId).
+  // ---------------------------------------------------------------------------
+  @Get('balance-summary/:staffId')
+  getBalanceSummary(@Param('staffId', ParseIntPipe) staffId: number) {
+    return this.leavesService.getBalanceSummaryForStaff(staffId);
+  }
+
+  // ---------------------------------------------------------------------------
   // GET /leaves/:id
   // ---------------------------------------------------------------------------
   @Get(':id')

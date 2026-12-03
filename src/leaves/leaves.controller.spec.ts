@@ -35,14 +35,15 @@ const mockPaginated = {
 // ─── Service mock ─────────────────────────────────────────────────────────────
 
 const mockLeavesService = {
-  create:           jest.fn(),
-  findAll:          jest.fn(),
-  findOne:          jest.fn(),
-  findCancellation: jest.fn(),
-  review:           jest.fn(),
-  approve:          jest.fn(),
-  reject:           jest.fn(),
-  cancel:           jest.fn(),
+  create:                   jest.fn(),
+  findAll:                  jest.fn(),
+  findOne:                  jest.fn(),
+  findCancellation:         jest.fn(),
+  getBalanceSummaryForStaff: jest.fn(),
+  review:                   jest.fn(),
+  approve:                  jest.fn(),
+  reject:                   jest.fn(),
+  cancel:                   jest.fn(),
 };
 
 // ─── Module setup ─────────────────────────────────────────────────────────────
@@ -156,6 +157,20 @@ describe('LeavesController', () => {
       );
 
       await expect(controller.findCancellation(1)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ── GET /leaves/balance-summary/:staffId ─────────────────────────────────────
+
+  describe('getBalanceSummary()', () => {
+    it('proxies to service with the parsed staffId', async () => {
+      const summary = [{ leaveTypeId: 'lt-uid-001', leaveTypeName: 'Annual Leave', availableHours: 113.33 }];
+      mockLeavesService.getBalanceSummaryForStaff.mockResolvedValue(summary);
+
+      const result = await controller.getBalanceSummary(10);
+
+      expect(mockLeavesService.getBalanceSummaryForStaff).toHaveBeenCalledWith(10);
+      expect(result).toEqual(summary);
     });
   });
 
