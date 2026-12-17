@@ -44,6 +44,20 @@ export class UpdateEmployeeDto {
   @IsString()
   supervisorId?: string;
 
+  // For staff whose real-world supervisor has no People Central record (or
+  // has one but no login account) — lets that person review this
+  // employee's leave requests by email alone. Only takes effect when
+  // supervisorId is unset (see LeavesService.resolveEmailRecipients).
+  @IsOptional()
+  @IsNotEmpty()
+  @IsString()
+  externalSupervisorName?: string;
+
+  @IsOptional()
+  @IsNotEmpty()
+  @IsEmail()
+  externalSupervisorEmail?: string;
+
   @IsOptional()
   @IsNotEmpty()
   @IsString()

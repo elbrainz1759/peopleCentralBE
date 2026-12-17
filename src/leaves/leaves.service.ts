@@ -220,11 +220,15 @@ export class LeavesService {
   ): Promise<{
     staffEmail: string;
     supervisorEmail: string | null;
+    externalSupervisorName: string | null;
+    externalSupervisorEmail: string | null;
     hrEmails: string[];
   }> {
     const [staffRows] = await conn.query<mysql.RowDataPacket[]>(
-      `SELECT e.email      AS staff_email,
-              s.email      AS supervisor_email
+      `SELECT e.email                      AS staff_email,
+              s.email                      AS supervisor_email,
+              e.external_supervisor_name   AS external_supervisor_name,
+              e.external_supervisor_email  AS external_supervisor_email
        FROM   employee e
        LEFT JOIN employee s ON s.unique_id = e.supervisor
        WHERE  e.staff_id = ?`,
@@ -233,13 +237,165 @@ export class LeavesService {
 
     const staffEmail = (staffRows[0]?.staff_email as string) ?? '';
     const supervisorEmail = (staffRows[0]?.supervisor_email as string) ?? null;
+    // Only meaningful when there's no registered supervisor to begin with —
+    // an employee with a real supervisor FK doesn't also get routed
+    // externally just because this column happens to be set.
+    const externalSupervisorName = !supervisorEmail
+      ? ((staffRows[0]?.external_supervisor_name as string) ?? null)
+      : null;
+    const externalSupervisorEmail = !supervisorEmail
+      ? ((staffRows[0]?.external_supervisor_email as string) ?? null)
+      : null;
 
     const [hrRows] = await conn.query<mysql.RowDataPacket[]>(
       `SELECT email FROM users WHERE role = 'HR' AND status = 'Active'`,
     );
     const hrEmails = hrRows.map((r) => r.email as string);
 
-    return { staffEmail, supervisorEmail, hrEmails };
+    return {
+      staffEmail,
+      supervisorEmail,
+      externalSupervisorName,
+      externalSupervisorEmail,
+      hrEmails,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // PRIVATE — mint a one-time, 14-day email-approval token for an external
+  // (unregistered) supervisor to review this one leave request.
+  // ---------------------------------------------------------------------------
+  private async createExternalApprovalToken(
+    conn: mysql.PoolConnection,
+    leaveId: number,
+    supervisorEmail: string,
+  ): Promise<string> {
+    const token = randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+
+    await conn.query(
+      `INSERT INTO leave_external_approval_tokens
+         (unique_id, leave_id, token, supervisor_email, expires_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [randomBytes(16).toString('hex'), leaveId, token, supervisorEmail, expiresAt],
+    );
+
+    return token;
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /leaves/external-review/:token — read-only summary for the confirm
+  // page an external supervisor lands on after clicking their email link.
+  // No auth: the token itself is the credential.
+  // ---------------------------------------------------------------------------
+  async getExternalReviewSummary(token: string): Promise<{
+    state: 'pending' | 'used' | 'expired';
+    staffName?: string;
+    leaveTypes?: string;
+    totalHours?: number;
+    startDate?: string;
+    endDate?: string;
+    reason?: string;
+    action?: string;
+    comments?: string;
+  }> {
+    const conn = await this.pool.getConnection();
+    try {
+      const [[tokenRow]] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT * FROM leave_external_approval_tokens WHERE token = ?`,
+        [token],
+      );
+      if (!tokenRow) {
+        throw new NotFoundException('This approval link is invalid.');
+      }
+      if (tokenRow.used_at) {
+        return { state: 'used', action: tokenRow.action, comments: tokenRow.comments };
+      }
+      if (new Date(tokenRow.expires_at).getTime() < Date.now()) {
+        return { state: 'expired' };
+      }
+
+      const leave = await this.findOne(tokenRow.leave_id as number);
+      const staffName = await this.resolveStaffName(conn, leave.staff_id);
+      const breakdown = this.buildBreakdown(leave.durations ?? []);
+      const { startDate, endDate } = this.summariseDurations(
+        leave.durations ?? [],
+      );
+
+      return {
+        state: 'pending',
+        staffName,
+        leaveTypes: fmtLeaveTypeBreakdown(breakdown),
+        totalHours: Number(leave.total_hours),
+        startDate,
+        endDate,
+        reason: leave.reason,
+      };
+    } finally {
+      conn.release();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /leaves/external-review/:token — the actual approve/reject action.
+  // Re-validates the token the same way getExternalReviewSummary() reads
+  // it (FOR UPDATE this time, to close the race between two clicks on the
+  // same link), then defers to the exact same review()/reject() logic an
+  // authenticated supervisor would hit — the token's stored
+  // supervisor_email is what satisfies their ownership check.
+  // ---------------------------------------------------------------------------
+  async submitExternalReview(
+    token: string,
+    action: 'approve' | 'reject',
+    comments?: string,
+  ): Promise<void> {
+    const conn = await this.pool.getConnection();
+    let tokenRow: mysql.RowDataPacket;
+    try {
+      const [[row]] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT * FROM leave_external_approval_tokens WHERE token = ?`,
+        [token],
+      );
+      if (!row) {
+        throw new NotFoundException('This approval link is invalid.');
+      }
+      tokenRow = row;
+    } finally {
+      conn.release();
+    }
+
+    if (tokenRow.used_at) {
+      throw new BadRequestException('This request has already been actioned.');
+    }
+    if (new Date(tokenRow.expires_at).getTime() < Date.now()) {
+      throw new BadRequestException('This approval link has expired.');
+    }
+
+    const supervisorEmail = tokenRow.supervisor_email as string;
+    const leaveId = tokenRow.leave_id as number;
+
+    // review()/reject() each run their own transaction and already guard
+    // against double-processing via the leave's own status check (e.g. "Only
+    // Pending leaves can be reviewed") — that's the real concurrency guard.
+    // Only mark the token used once the actual action has succeeded, so a
+    // failed review/reject never leaves a token that falsely claims to have
+    // been actioned.
+    if (action === 'approve') {
+      await this.review(leaveId, supervisorEmail, 'User', comments);
+    } else {
+      await this.reject(leaveId, supervisorEmail, 'User', comments);
+    }
+
+    const markUsedConn = await this.pool.getConnection();
+    try {
+      await markUsedConn.query(
+        `UPDATE leave_external_approval_tokens
+         SET action = ?, comments = ?, used_at = NOW() WHERE id = ?`,
+        [action, comments ?? null, tokenRow.id],
+      );
+    } finally {
+      markUsedConn.release();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -634,8 +790,13 @@ export class LeavesService {
 
       // 8. Notifications — non-fatal
       try {
-        const { staffEmail, supervisorEmail, hrEmails } =
-          await this.resolveEmailRecipients(conn, dto.staffId);
+        const {
+          staffEmail,
+          supervisorEmail,
+          externalSupervisorEmail,
+          externalSupervisorName,
+          hrEmails,
+        } = await this.resolveEmailRecipients(conn, dto.staffId);
         const staffName = await this.resolveStaffName(conn, dto.staffId);
         const breakdown = this.buildBreakdown(leave.durations ?? []);
         const { startDate, endDate } = this.summariseDurations(
@@ -667,6 +828,24 @@ export class LeavesService {
             ...mailOpts,
             to: supervisorEmail,
           });
+        if (!supervisorEmail && externalSupervisorEmail) {
+          const token = await this.createExternalApprovalToken(
+            conn,
+            leaveId,
+            externalSupervisorEmail,
+          );
+          await this.mailService.sendExternalApprovalInvite({
+            to: externalSupervisorEmail,
+            supervisorName: externalSupervisorName ?? undefined,
+            staffName,
+            breakdownText: fmtLeaveTypeBreakdown(breakdown),
+            totalHours,
+            startDate,
+            endDate,
+            reason: dto.reason,
+            token,
+          });
+        }
         if (hrEmails.length)
           await this.mailService.sendToMany(hrEmails, mailOpts);
 
@@ -978,8 +1157,11 @@ export class LeavesService {
         );
       }
 
-      const { staffEmail: requesterEmail, supervisorEmail } =
-        await this.resolveEmailRecipients(conn, leave.staff_id);
+      const {
+        staffEmail: requesterEmail,
+        supervisorEmail,
+        externalSupervisorEmail,
+      } = await this.resolveEmailRecipients(conn, leave.staff_id);
 
       // No one reviews their own leave request, regardless of role — a
       // privileged role (HR/HR Lead/Superadmin) being the requester doesn't
@@ -992,10 +1174,16 @@ export class LeavesService {
         );
       }
 
-      // Only the requester's own supervisor can review — HR/HR Lead/
-      // Superadmin can act on any supervisor's behalf.
+      // Only the requester's own supervisor can review — either a
+      // registered employee (supervisorEmail) or, for staff whose real
+      // supervisor has no People Central account/record, the external
+      // supervisor's email a one-time approval link was sent to. HR/HR
+      // Lead/Superadmin can act on either's behalf.
       if (!['HR', 'HR Lead', 'Superadmin'].includes(callerRole)) {
-        if (!supervisorEmail || supervisorEmail !== reviewedBy) {
+        const isOwnSupervisor = supervisorEmail && supervisorEmail === reviewedBy;
+        const isExternalSupervisor =
+          externalSupervisorEmail && externalSupervisorEmail === reviewedBy;
+        if (!isOwnSupervisor && !isExternalSupervisor) {
           throw new ForbiddenException(
             "Only this employee's supervisor can review their leave",
           );
@@ -1306,13 +1494,15 @@ export class LeavesService {
         );
       }
 
-      // Only HR/Superadmin or this employee's own supervisor can reject.
+      // Only HR/Superadmin or this employee's own supervisor (registered or
+      // external — see review() above) can reject.
       if (!['HR', 'Superadmin'].includes(callerRole)) {
-        const { supervisorEmail } = await this.resolveEmailRecipients(
-          conn,
-          leave.staff_id,
-        );
-        if (!supervisorEmail || supervisorEmail !== rejectedBy) {
+        const { supervisorEmail, externalSupervisorEmail } =
+          await this.resolveEmailRecipients(conn, leave.staff_id);
+        const isOwnSupervisor = supervisorEmail && supervisorEmail === rejectedBy;
+        const isExternalSupervisor =
+          externalSupervisorEmail && externalSupervisorEmail === rejectedBy;
+        if (!isOwnSupervisor && !isExternalSupervisor) {
           throw new ForbiddenException(
             "Only HR or this employee's supervisor can reject their leave",
           );

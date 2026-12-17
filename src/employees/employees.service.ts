@@ -572,6 +572,8 @@ export class EmployeeService {
       supervisor: updateEmployeeDto.supervisorId,
       program: updateEmployeeDto.programId,
       country: updateEmployeeDto.countryId,
+      external_supervisor_name: updateEmployeeDto.externalSupervisorName,
+      external_supervisor_email: updateEmployeeDto.externalSupervisorEmail,
     };
 
     for (const [col, val] of Object.entries(fieldMap)) {

@@ -795,6 +795,27 @@ beforeEach(() => {
         service.review(1, 'hr@mc.org', privilegedUser.role),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it("allows an external (unregistered) supervisor's email to review when the employee has no registered supervisor", async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        [[baseLeave]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[]],
+        [{ affectedRows: 1 }],
+        [[baseLeave]],
+        [[baseDuration]],
+        [[baseHandoverNote]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[{ email: 'hr@mc.org' }]],
+        [[{ full_name: 'John Doe' }]],
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.review(1, 'regional-director@example.com', 'User');
+
+      expect(result.id).toBe(1);
+    });
   });
 
   // ── approve ──────────────────────────────────────────────────────────────────
@@ -1159,6 +1180,27 @@ beforeEach(() => {
 
       expect(conn.commit).toHaveBeenCalled();
     });
+
+    it("allows an external (unregistered) supervisor's email to reject when the employee has no registered supervisor", async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        [[baseLeave]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[]],
+        [{ affectedRows: 1 }],
+        [[baseLeave]],
+        [[baseDuration]],
+        [[baseHandoverNote]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[]],
+        [[{ full_name: 'John Doe' }]],
+      ]);
+
+      const service = await buildService(conn);
+      await service.reject(1, 'regional-director@example.com', 'User');
+
+      expect(conn.commit).toHaveBeenCalled();
+    });
   });
 
   // ── cancel ───────────────────────────────────────────────────────────────────
@@ -1416,6 +1458,137 @@ it('throws BadRequestException when balance is insufficient', async () => {
 
       const service = await buildService(conn);
       await expect(service.getBalanceSummaryForStaff(999)).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // ── getExternalReviewSummary ──────────────────────────────────────────────
+
+  describe('getExternalReviewSummary', () => {
+    const futureExpiry = new Date(Date.now() + 1000 * 60 * 60).toISOString();
+    const pastExpiry = new Date(Date.now() - 1000 * 60 * 60).toISOString();
+
+    it('throws NotFoundException for an unknown token', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([[]]);
+
+      const service = await buildService(conn);
+      await expect(service.getExternalReviewSummary('bad-token')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('reports an already-used token without re-querying the leave', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([
+        [{ id: 1, used_at: new Date().toISOString(), action: 'approve', comments: 'ok', expires_at: futureExpiry }],
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.getExternalReviewSummary('used-token');
+
+      expect(result).toEqual({ state: 'used', action: 'approve', comments: 'ok' });
+      expect(conn.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports an expired token without re-querying the leave', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([
+        [{ id: 1, used_at: null, expires_at: pastExpiry }],
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.getExternalReviewSummary('expired-token');
+
+      expect(result).toEqual({ state: 'expired' });
+      expect(conn.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns a full leave summary for a pending token', async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        [[{ id: 1, leave_id: 1, used_at: null, expires_at: futureExpiry }]],
+        [[baseLeave]],
+        [[baseDuration]],
+        [[baseHandoverNote]],
+        [[{ full_name: 'John Doe' }]],
+      ]);
+
+      const service = await buildService(conn);
+      const result = await service.getExternalReviewSummary('good-token');
+
+      expect(result.state).toBe('pending');
+      expect(result.staffName).toBe('John Doe');
+      expect(result.totalHours).toBe(baseLeave.total_hours);
+    });
+  });
+
+  // ── submitExternalReview ──────────────────────────────────────────────────
+
+  describe('submitExternalReview', () => {
+    const futureExpiry = new Date(Date.now() + 1000 * 60 * 60).toISOString();
+    const pastExpiry = new Date(Date.now() - 1000 * 60 * 60).toISOString();
+
+    it('throws NotFoundException for an unknown token', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([[]]);
+
+      const service = await buildService(conn);
+      await expect(
+        service.submitExternalReview('bad-token', 'approve'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws BadRequestException when the token was already used', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([
+        [{ id: 1, used_at: new Date().toISOString(), expires_at: futureExpiry }],
+      ]);
+
+      const service = await buildService(conn);
+      await expect(
+        service.submitExternalReview('used-token', 'approve'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws BadRequestException when the token has expired', async () => {
+      const conn = makeConn();
+      conn.query.mockResolvedValueOnce([
+        [{ id: 1, used_at: null, expires_at: pastExpiry }],
+      ]);
+
+      const service = await buildService(conn);
+      await expect(
+        service.submitExternalReview('expired-token', 'approve'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('approves via review() and marks the token used', async () => {
+      const conn = makeConn();
+      queueMocks(conn, [
+        // submitExternalReview's own token lookup
+        [[{ id: 7, leave_id: 1, supervisor_email: 'regional-director@example.com', used_at: null, expires_at: futureExpiry }]],
+        // review(): ownership check
+        [[baseLeave]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[]],
+        [{ affectedRows: 1 }],
+        [[baseLeave]],
+        [[baseDuration]],
+        [[baseHandoverNote]],
+        [[{ staff_email: 'staff@mc.org', supervisor_email: null, external_supervisor_email: 'regional-director@example.com' }]],
+        [[{ email: 'hr@mc.org' }]],
+        [[{ full_name: 'John Doe' }]],
+        // mark-used UPDATE
+        [{ affectedRows: 1 }],
+      ]);
+
+      const service = await buildService(conn);
+      await service.submitExternalReview('good-token', 'approve', 'Looks fine');
+
+      const markUsedCall = conn.query.mock.calls.find((c) =>
+        (c[0] as string).includes('leave_external_approval_tokens'),
+      );
+      expect(markUsedCall).toBeDefined();
     });
   });
 });

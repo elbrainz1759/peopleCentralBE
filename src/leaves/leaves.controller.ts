@@ -23,6 +23,8 @@ import { LeaveActionDto } from './dto/leave-action.dto';
 import { PaginationQueryDto } from './dto/pagination-query.dto';
 import { RequestUser } from 'src/common/interfaces/request-user.interface';
 import { Roles } from '../decorators/roles.decorator';
+import { Public } from '../decorators/public.decorator';
+import { ExternalReviewDto } from './dto/external-review.dto';
 import type { Request } from 'express';
 import multer from 'multer';
 
@@ -78,6 +80,36 @@ export class LeavesController {
   @Get('balance-summary/:staffId')
   getBalanceSummary(@Param('staffId', ParseIntPipe) staffId: number) {
     return this.leavesService.getBalanceSummaryForStaff(staffId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /leaves/external-review/:token — read-only summary for the confirm
+  // page an external (unregistered) supervisor lands on from their email
+  // link. No auth — the token itself is the credential.
+  // ---------------------------------------------------------------------------
+  @Public()
+  @Get('external-review/:token')
+  getExternalReview(@Param('token') token: string) {
+    return this.leavesService.getExternalReviewSummary(token);
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /leaves/external-review/:token — the external supervisor's actual
+  // approve/reject action.
+  // ---------------------------------------------------------------------------
+  @Public()
+  @Post('external-review/:token')
+  @HttpCode(HttpStatus.OK)
+  async submitExternalReview(
+    @Param('token') token: string,
+    @Body() dto: ExternalReviewDto,
+  ) {
+    await this.leavesService.submitExternalReview(
+      token,
+      dto.action,
+      dto.comments,
+    );
+    return { success: true };
   }
 
   // ---------------------------------------------------------------------------
