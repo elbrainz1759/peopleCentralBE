@@ -598,7 +598,7 @@ beforeEach(() => {
       expect(conn.query).toHaveBeenCalledTimes(1);
     });
 
-    it.each(['Operation', 'Finance'])(
+    it.each(['Operation', 'Finance', 'Snr HR Manager'])(
       'does not scope an %s caller either — full visibility',
       async (role) => {
         const conn = makeConn();

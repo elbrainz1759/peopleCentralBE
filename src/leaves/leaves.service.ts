@@ -756,7 +756,7 @@ export class LeavesService {
       const supervisorScopeOnly = query.scope === 'supervisor';
       const isPrivileged =
         !supervisorScopeOnly &&
-        ['HR', 'HR Lead', 'Superadmin', 'Operation', 'Finance'].includes(
+        ['HR', 'HR Lead', 'Snr HR Manager', 'Superadmin', 'Operation', 'Finance'].includes(
           user?.role ?? '',
         );
       if (!isPrivileged) {
