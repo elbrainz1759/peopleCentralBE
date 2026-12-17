@@ -67,9 +67,9 @@ export class AuthService {
     role: string = 'User',
     supervisorEmail: string,
   ) {
-    //check email must be @mercycorps.org
-    if (!email.endsWith('@mercycorps.org')) {
-      throw new BadRequestException('Email must be a mercycorps.org address');
+    //check email must be @prosperglobal.org
+    if (!email.endsWith('@prosperglobal.org')) {
+      throw new BadRequestException('Email must be a prosperglobal.org address');
     }
     // Validate inputs
     if (!email || !role || !supervisorEmail) {
@@ -190,8 +190,8 @@ export class AuthService {
   // forgotten/locked-out password — @Roles('HR','HR Lead','Superadmin')
   // gates it at the controller.
   async resetUserPassword(email: string) {
-    if (!email.endsWith('@mercycorps.org')) {
-      throw new BadRequestException('Email must be a mercycorps.org address');
+    if (!email.endsWith('@prosperglobal.org')) {
+      throw new BadRequestException('Email must be a prosperglobal.org address');
     }
 
     const [rows] = await this.pool.query<UserRow[]>(

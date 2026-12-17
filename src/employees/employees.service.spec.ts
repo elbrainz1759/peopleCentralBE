@@ -61,21 +61,21 @@ describe('EmployeesService', () => {
       lastName: 'Doe',
       designation: 'Officer',
       staffId: 123,
-      email: 'jane.doe@mercycorps.org',
+      email: 'jane.doe@prosperglobal.org',
     } as any;
 
     it('notifies HR on a brand-new registration', async () => {
       mockPool.query
         .mockResolvedValueOnce([[]]) // no existing employee with this email
         .mockResolvedValueOnce([{ insertId: 10 }]) // insert
-        .mockResolvedValueOnce([[{ email: 'hr1@mercycorps.org' }]]); // HR lookup
+        .mockResolvedValueOnce([[{ email: 'hr1@prosperglobal.org' }]]); // HR lookup
 
       const result = await service.create(baseDto);
 
       expect(result).toEqual({ id: 10, ...baseDto });
       expect(mockMailService.sendToMany).toHaveBeenCalledTimes(1);
       expect(mockMailService.sendToMany).toHaveBeenCalledWith(
-        ['hr1@mercycorps.org'],
+        ['hr1@prosperglobal.org'],
         expect.objectContaining({ subjectFull: 'New Staff Registration' }),
       );
     });
@@ -85,14 +85,14 @@ describe('EmployeesService', () => {
         .mockResolvedValueOnce([[{ unique_id: 'abc' }]]) // matched by email
         .mockResolvedValueOnce([{ affectedRows: 1 }]) // update
         .mockResolvedValueOnce([[{ unique_id: 'abc', email: baseDto.email }]]) // re-fetch
-        .mockResolvedValueOnce([[{ email: 'hr1@mercycorps.org' }]]); // HR lookup
+        .mockResolvedValueOnce([[{ email: 'hr1@prosperglobal.org' }]]); // HR lookup
 
       const result = await service.create(baseDto);
 
       expect(result).toEqual({ unique_id: 'abc', email: baseDto.email });
       expect(mockMailService.sendToMany).toHaveBeenCalledTimes(1);
       expect(mockMailService.sendToMany).toHaveBeenCalledWith(
-        ['hr1@mercycorps.org'],
+        ['hr1@prosperglobal.org'],
         expect.objectContaining({
           subjectFull: 'Existing Staff Record Updated via Registration',
         }),
@@ -114,7 +114,7 @@ describe('EmployeesService', () => {
       mockPool.query
         .mockResolvedValueOnce([[]])
         .mockResolvedValueOnce([{ insertId: 12 }])
-        .mockResolvedValueOnce([[{ email: 'hr1@mercycorps.org' }]]);
+        .mockResolvedValueOnce([[{ email: 'hr1@prosperglobal.org' }]]);
       mockMailService.sendToMany.mockRejectedValueOnce(new Error('SMTP down'));
 
       const result = await service.create(baseDto);
@@ -128,7 +128,7 @@ describe('EmployeesService', () => {
         .mockResolvedValueOnce([{ affectedRows: 1 }]) // update()'s field UPDATE
         .mockResolvedValueOnce([[{ unique_id: 'abc', email: baseDto.email }]]) // update()'s re-fetch
         .mockResolvedValueOnce([{ affectedRows: 1 }]) // status reset to Pending
-        .mockResolvedValueOnce([[{ email: 'hr1@mercycorps.org' }]]); // HR lookup
+        .mockResolvedValueOnce([[{ email: 'hr1@prosperglobal.org' }]]); // HR lookup
 
       await service.create(baseDto);
 
@@ -144,7 +144,7 @@ describe('EmployeesService', () => {
         .mockResolvedValueOnce([[{ unique_id: 'abc', status: 'Active' }]])
         .mockResolvedValueOnce([{ affectedRows: 1 }])
         .mockResolvedValueOnce([[{ unique_id: 'abc', email: baseDto.email }]])
-        .mockResolvedValueOnce([[{ email: 'hr1@mercycorps.org' }]]);
+        .mockResolvedValueOnce([[{ email: 'hr1@prosperglobal.org' }]]);
 
       await service.create(baseDto);
 
@@ -159,7 +159,7 @@ describe('EmployeesService', () => {
     it('deactivates both the employee record and their login account', async () => {
       mockPool.query
         .mockResolvedValueOnce([
-          [{ unique_id: 'abc', email: 'jane.doe@mercycorps.org' }],
+          [{ unique_id: 'abc', email: 'jane.doe@prosperglobal.org' }],
         ]) // findByUniqueId
         .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE employee
         .mockResolvedValueOnce([{ affectedRows: 1 }]); // UPDATE users
@@ -169,7 +169,7 @@ describe('EmployeesService', () => {
       expect(result.message).toContain('successfully deactivated');
       const usersUpdateCall = mockPool.query.mock.calls[2];
       expect(usersUpdateCall[0] as string).toContain('UPDATE users');
-      expect(usersUpdateCall[1]).toEqual(['jane.doe@mercycorps.org']);
+      expect(usersUpdateCall[1]).toEqual(['jane.doe@prosperglobal.org']);
     });
 
     it('throws NotFoundException when the employee does not exist', async () => {
@@ -186,7 +186,7 @@ describe('EmployeesService', () => {
       lastName: 'Doe',
       designation: 'Officer',
       staffId: 123,
-      email: 'jane.doe@mercycorps.org',
+      email: 'jane.doe@prosperglobal.org',
     } as any;
 
     it('throws instead of returning a fake success when the insert fails', async () => {
@@ -212,14 +212,14 @@ describe('EmployeesService', () => {
   });
 
   describe('bulkUpload', () => {
-    const mockUser = { email: 'hr@mercycorps.org' } as any;
+    const mockUser = { email: 'hr@prosperglobal.org' } as any;
 
     const row = (overrides: Record<string, unknown> = {}) => ({
       firstName: 'Jane',
       lastName: 'Doe',
       designation: 'Officer',
       staffId: 100,
-      email: 'jane.doe@mercycorps.org',
+      email: 'jane.doe@prosperglobal.org',
       locationId: 'loc-1',
       programId: 'prog-1',
       departmentId: 'dept-1',
@@ -314,7 +314,7 @@ describe('EmployeesService', () => {
       expect(result.unresolvedSupervisors).toEqual([
         {
           staffId: 100,
-          email: 'jane.doe@mercycorps.org',
+          email: 'jane.doe@prosperglobal.org',
           supervisorStaffId: 999,
         },
       ]);
@@ -343,7 +343,7 @@ describe('EmployeesService', () => {
       expect(result.unresolvedSupervisors).toEqual([
         {
           staffId: 100,
-          email: 'jane.doe@mercycorps.org',
+          email: 'jane.doe@prosperglobal.org',
           supervisorStaffId: 100,
         },
       ]);

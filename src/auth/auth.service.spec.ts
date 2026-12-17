@@ -29,7 +29,7 @@ describe('AuthService', () => {
 
   const mockUser = {
     id: 1,
-    email: 'user@mercycorps.org',
+    email: 'user@prosperglobal.org',
     role: 'User',
     unique_id: 'user-uid-1',
     first_name: 'John',
@@ -64,7 +64,7 @@ describe('AuthService', () => {
       mockPool.query.mockResolvedValueOnce([[]]); // role not found
 
       await expect(
-        service.approveUser('user@mercycorps.org', 'User', 'boss@mercycorps.org'),
+        service.approveUser('user@prosperglobal.org', 'User', 'boss@prosperglobal.org'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -74,7 +74,7 @@ describe('AuthService', () => {
         .mockResolvedValueOnce([[]]); // supervisor not found
 
       await expect(
-        service.approveUser('user@mercycorps.org', 'User', 'boss@mercycorps.org'),
+        service.approveUser('user@prosperglobal.org', 'User', 'boss@prosperglobal.org'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -93,9 +93,9 @@ describe('AuthService', () => {
       mockMailService.sendCaseNotification.mockResolvedValue(undefined);
 
       const result = await service.approveUser(
-        'user@mercycorps.org',
+        'user@prosperglobal.org',
         'User',
-        'boss@mercycorps.org',
+        'boss@prosperglobal.org',
       );
 
       expect(result.message).toBe('User approved successfully');
@@ -121,9 +121,9 @@ describe('AuthService', () => {
       mockMailService.sendCaseNotification.mockResolvedValue(undefined);
 
       const result = await service.approveUser(
-        'user@mercycorps.org',
+        'user@prosperglobal.org',
         'User',
-        'pending-boss@mercycorps.org',
+        'pending-boss@prosperglobal.org',
       );
 
       expect(result.message).toBe('User approved successfully');
@@ -145,7 +145,7 @@ describe('AuthService', () => {
         ]); // existing Active user
 
       await expect(
-        service.approveUser('user@mercycorps.org', 'User', 'boss@mercycorps.org'),
+        service.approveUser('user@prosperglobal.org', 'User', 'boss@prosperglobal.org'),
       ).rejects.toThrow(BadRequestException);
 
       expect(mockConnection.rollback).toHaveBeenCalled();
@@ -168,9 +168,9 @@ describe('AuthService', () => {
       mockMailService.sendCaseNotification.mockResolvedValue(undefined);
 
       const result = await service.approveUser(
-        'user@mercycorps.org',
+        'user@prosperglobal.org',
         'HR',
-        'boss@mercycorps.org',
+        'boss@prosperglobal.org',
       );
 
       expect(result.message).toBe('User approved successfully');
@@ -199,9 +199,9 @@ describe('AuthService', () => {
       );
 
       const result = await service.approveUser(
-        'user@mercycorps.org',
+        'user@prosperglobal.org',
         'User',
-        'boss@mercycorps.org',
+        'boss@prosperglobal.org',
       );
 
       expect(result.message).toBe('User approved successfully');
@@ -213,7 +213,7 @@ describe('AuthService', () => {
   // ─── resetUserPassword ──────────────────────────────────────────────────────
 
   describe('resetUserPassword', () => {
-    it('throws BadRequestException for a non-mercycorps.org email', async () => {
+    it('throws BadRequestException for a non-prosperglobal.org email', async () => {
       await expect(
         service.resetUserPassword('user@gmail.com'),
       ).rejects.toThrow(BadRequestException);
@@ -223,7 +223,7 @@ describe('AuthService', () => {
       mockPool.query.mockResolvedValueOnce([[]]);
 
       await expect(
-        service.resetUserPassword('user@mercycorps.org'),
+        service.resetUserPassword('user@prosperglobal.org'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -235,9 +235,9 @@ describe('AuthService', () => {
       (bcrypt.hash as jest.Mock).mockResolvedValue('hashed-new-password');
       mockMailService.sendCaseNotification.mockResolvedValue(undefined);
 
-      const result = await service.resetUserPassword('user@mercycorps.org');
+      const result = await service.resetUserPassword('user@prosperglobal.org');
 
-      expect(result.message).toBe('New password sent to user@mercycorps.org');
+      expect(result.message).toBe('New password sent to user@prosperglobal.org');
       expect(mockMailService.sendCaseNotification).toHaveBeenCalled();
 
       const sendOrder =
@@ -257,7 +257,7 @@ describe('AuthService', () => {
       );
 
       await expect(
-        service.resetUserPassword('user@mercycorps.org'),
+        service.resetUserPassword('user@prosperglobal.org'),
       ).rejects.toThrow(BadRequestException);
 
       // Only the lookup query ran — no UPDATE was ever issued.
@@ -272,7 +272,7 @@ describe('AuthService', () => {
       mockPool.query.mockResolvedValueOnce([[]]);
 
       await expect(
-        service.login('user@mercycorps.org', 'password', { userAgent: 'jest', ip: '127.0.0.1' }),
+        service.login('user@prosperglobal.org', 'password', { userAgent: 'jest', ip: '127.0.0.1' }),
       ).rejects.toThrow(UnauthorizedException);
     });
 
@@ -281,7 +281,7 @@ describe('AuthService', () => {
       (bcrypt.compare as jest.Mock).mockResolvedValue(false);
 
       await expect(
-        service.login('user@mercycorps.org', 'wrong', { userAgent: 'jest', ip: '127.0.0.1' }),
+        service.login('user@prosperglobal.org', 'wrong', { userAgent: 'jest', ip: '127.0.0.1' }),
       ).rejects.toThrow(UnauthorizedException);
     });
 
@@ -297,7 +297,7 @@ describe('AuthService', () => {
         .mockReturnValueOnce('access-token')
         .mockReturnValueOnce('refresh-token');
 
-      const result = await service.login('user@mercycorps.org', 'password', {
+      const result = await service.login('user@prosperglobal.org', 'password', {
         userAgent: 'jest',
         ip: '127.0.0.1',
       });
@@ -315,7 +315,7 @@ describe('AuthService', () => {
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);
 
       await expect(
-        service.login('user@mercycorps.org', 'password', {
+        service.login('user@prosperglobal.org', 'password', {
           userAgent: 'jest',
           ip: '127.0.0.1',
         }),
@@ -449,7 +449,7 @@ describe('AuthService', () => {
     it('generates reset token', async () => {
       mockPool.query.mockResolvedValueOnce([{ affectedRows: 1 }]);
 
-      const result = await service.requestReset('user@mercycorps.org');
+      const result = await service.requestReset('user@prosperglobal.org');
 
       expect(result.message).toBe('Reset token generated');
       expect(result.token).toBeDefined();
